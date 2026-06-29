@@ -541,7 +541,7 @@
       intervencionActual = data.intervencionId || null;
       historialConversacion = [{ rol:'agente', texto:data.mensaje }];
       // el agente habla y, al terminar, empieza a escucharte
-      hablarYLuegoEscuchar(data.mensaje);
+      hablarYLuegoEscuchar(data.mensaje, data.audioBase64);
     }catch(err){
       console.error(err);
       setEstadoVoz('idle', 'Estoy aquí', 'No pude conectar ahora. Toca el micrófono para reintentar.');
@@ -549,12 +549,31 @@
   }
 
   // --- el corazón del manos libres: habla → escucha → responde → escucha ---
-  function hablarYLuegoEscuchar(texto){
+  function hablarYLuegoEscuchar(texto, audioBase64){
     setEstadoVoz('hablando', 'Hablando…', texto);
-    speak(texto, () => {
-      // cuando termina de hablar, abre el micrófono automáticamente
-      empezarEscucha();
-    });
+    const alTerminar = () => empezarEscucha();
+    if(audioBase64){
+      reproducirAudio(audioBase64, alTerminar);   // voz cálida de la API (ElevenLabs)
+    } else {
+      speak(texto, alTerminar);                   // respaldo: voz del navegador
+    }
+  }
+
+  // reproduce el MP3 (base64) que devuelve la API
+  let audioActual = null;
+  function reproducirAudio(base64, alTerminar){
+    try{
+      if(audioActual){ audioActual.pause(); audioActual = null; }
+      const orb = document.getElementById('orb');
+      audioActual = new Audio('data:audio/mpeg;base64,' + base64);
+      orb.classList.add('speaking');
+      audioActual.onended = () => { orb.classList.remove('speaking'); if(alTerminar) alTerminar(); };
+      audioActual.onerror = () => { orb.classList.remove('speaking'); if(alTerminar) alTerminar(); };
+      audioActual.play().catch(() => { orb.classList.remove('speaking'); if(alTerminar) alTerminar(); });
+    }catch(err){
+      console.error('Audio:', err);
+      if(alTerminar) alTerminar();
+    }
   }
 
   async function procesarLoQueDijiste(textoUsuario){
@@ -564,7 +583,7 @@
     try{
       const data = await apiResponder(textoUsuario, historialConversacion);
       historialConversacion.push({ rol:'agente', texto:data.mensaje });
-      hablarYLuegoEscuchar(data.mensaje);
+      hablarYLuegoEscuchar(data.mensaje, data.audioBase64);
     }catch(err){
       console.error(err);
       hablarYLuegoEscuchar('Sigo aquí contigo. ¿Puedes repetirme eso?');
@@ -679,6 +698,7 @@
   function cerrarAgente(){
     document.getElementById('agente').classList.remove('active');
     if(window.speechSynthesis) window.speechSynthesis.cancel();
+    if(audioActual){ audioActual.pause(); audioActual = null; }
     pararEscucha();
     estadoVoz = 'idle';
     const box = document.getElementById('respaldo-box'); if(box) box.remove();
