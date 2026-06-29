@@ -141,6 +141,13 @@
   .login-input:focus{border-color:var(--secondary)}
   .login-error{color:var(--danger);font-size:13px;font-weight:600;margin-top:12px;min-height:18px;text-align:center}
   .btn-primary.loading{opacity:.7;pointer-events:none}
+  /* ====== BOTÓN DE MICRÓFONO (voz) ====== */
+  .mic-btn{width:76px;height:76px;border-radius:50%;border:none;background:var(--primary);box-shadow:0 8px 24px rgba(58,125,114,.4);cursor:pointer;display:flex;align-items:center;justify-content:center;transition:transform .15s,background .25s;position:relative}
+  .mic-btn:active{transform:scale(.94)}
+  .mic-btn.listening{background:var(--danger);animation:micPulse 1.4s ease-out infinite}
+  .mic-btn.disabled{background:var(--text-muted);opacity:.5;pointer-events:none}
+  @keyframes micPulse{0%{box-shadow:0 0 0 0 rgba(199,123,107,.5)}100%{box-shadow:0 0 0 24px rgba(199,123,107,0)}}
+  #voz-subtitulo{transition:opacity .3s}
 </style>
 </head>
 <body>
@@ -309,19 +316,34 @@
     <button class="btn btn-ghost" style="margin-top:6px" onclick="closeAbrazo()">Más tarde</button>
   </div>
 
-  <div class="abrazo" id="agente" style="justify-content:flex-start;padding-top:56px;background:linear-gradient(180deg,#EEF5F3,#dfeae6)">
-    <span class="pill-flag" style="margin-bottom:14px">Acompañamiento por voz</span>
-    <div class="agent-orb" id="orb">
-      <svg class="hugger" width="100" height="100" viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg">
+  <div class="abrazo" id="agente" style="justify-content:center;background:linear-gradient(180deg,#EEF5F3,#dfeae6)">
+    <span class="pill-flag" style="position:absolute;top:54px" id="voz-estado-pill">Acompañamiento por voz</span>
+
+    <div class="agent-orb" id="orb" style="width:150px;height:150px;margin-bottom:30px">
+      <svg class="hugger" width="130" height="130" viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg">
         <path d="M60 18 C82 18 96 34 96 58 C96 84 80 102 60 102 C40 102 24 84 24 58 C24 34 38 18 60 18 Z" fill="#3A7D72"/>
         <ellipse cx="60" cy="64" rx="26" ry="28" fill="#fff" opacity="0.18"/>
         <path d="M38 60 C44 78 56 84 60 84 C64 84 76 78 82 60 C84 72 78 92 60 92 C42 92 36 72 38 60 Z" fill="#2F6359"/>
         <path d="M50 50 Q53 47 56 50M64 50 Q67 47 70 50M56 57 Q60 60 64 57" stroke="#fff" stroke-width="2.5" fill="none" stroke-linecap="round" opacity="0.85"/>
       </svg>
     </div>
-    <div style="width:100%;display:flex;flex-direction:column;flex:1;overflow-y:auto;padding:0 4px" id="chatflow"></div>
-    <div style="width:100%;display:flex;flex-direction:column;gap:8px;padding-top:10px" id="agent-actions"></div>
+
+    <!-- estado de la conversación de voz -->
+    <h3 id="voz-estado" style="color:var(--primary);margin-bottom:10px;min-height:26px">Conectando…</h3>
+    <!-- subtítulo: lo último que dijo el agente o lo que oyó de ti -->
+    <p class="body-lg" id="voz-subtitulo" style="max-width:300px;min-height:78px;margin-bottom:24px">Estoy aquí contigo.</p>
+
+    <!-- botón de micrófono -->
+    <button class="mic-btn" id="micBtn" onclick="toggleEscucha()" aria-label="Hablar">
+      <svg id="micIcon" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v1a7 7 0 0 0 14 0v-1M12 18v4M8 22h8"/>
+      </svg>
+    </button>
+    <p class="caption" id="voz-hint" style="margin-top:14px">Toca para hablar</p>
+
+    <button class="btn btn-ghost" style="position:absolute;bottom:30px" onclick="cerrarAgente()">Terminar</button>
   </div>
+
 
   <div class="onb hidden" id="onb">
     <div id="onb-content"></div>
@@ -470,22 +492,8 @@
       sem.className='semaforo lvl-stress'; lab.textContent='Pico de estrés'; lab.style.color='#a85a48';
       sub.textContent='Aquí estoy. Voy a acompañarte sin que lo pidas.';
       if(navigator.vibrate) navigator.vibrate([200,120,200]);
-      // Disparo automático: llama a la API con origen 'automatico'
-      abrirAgenteVacio();
-      mostrarEscribiendo();
-      try{
-        const data = await apiPedirAyudaAuto();
-        intervencionActual = data.intervencionId || null;
-        historialConversacion = [{ rol:'agente', texto:data.mensaje }];
-        quitarEscribiendo();
-        addBubble(data.mensaje, 'agente');
-        speak(data.mensaje);
-        mostrarInputConversacion();
-      }catch(err){
-        quitarEscribiendo();
-        addBubble('Sentí que subió tu tensión. Estoy contigo. (No pude conectar con el servidor.)', 'agente');
-        console.error(err);
-      }
+      // Disparo automático: arranca la conversación por voz con origen 'automatico'
+      iniciarConversacionVoz('automatico', 'stress');
     }, 3200);
   }
   async function apiPedirAyudaAuto(){
@@ -504,105 +512,218 @@
     document.getElementById('demoPanel').classList.remove('open'); document.getElementById('demoToggle').textContent='▶ Demo';
     toast('De vuelta a la calma 🌿');
   }
-  // ====== PEDIR AYUDA → llama a la API real ======
-  let historialConversacion = [];   // memoria del hilo para la API
+  // ====== CONVERSACIÓN POR VOZ (manos libres) ======
+  let historialConversacion = [];
   let intervencionActual = null;
+  let reconocimiento = null;        // Web Speech Recognition
+  let estadoVoz = 'idle';           // idle | conectando | hablando | escuchando | pensando
+  let vozMejor = null;              // mejor voz española encontrada
 
+  // --- arrancar la conversación (desde "Pedir ayuda" o automático) ---
   async function pedirAyuda(){
     if(navigator.vibrate) navigator.vibrate([200,120,200,120,300]);
     toast('La manilla está vibrando · te acompaño 🤍');
-    abrirAgenteVacio();
-    mostrarEscribiendo();
+    iniciarConversacionVoz('manual');
+  }
+
+  function abrirAgente(){
+    document.getElementById('agente').classList.add('active');
+  }
+
+  async function iniciarConversacionVoz(origen, nivel){
+    abrirAgente();
+    historialConversacion = [];
+    setEstadoVoz('conectando', 'Conectando…', 'Dame un momento, estoy contigo.');
     try{
-      const data = await apiPedirAyuda('manual');
+      const data = (origen === 'automatico')
+        ? await apiPedirAyudaAuto()
+        : await apiPedirAyuda('manual');
       intervencionActual = data.intervencionId || null;
       historialConversacion = [{ rol:'agente', texto:data.mensaje }];
-      quitarEscribiendo();
-      addBubble(data.mensaje, 'agente');
-      speak(data.mensaje);
-      mostrarInputConversacion();
+      // el agente habla y, al terminar, empieza a escucharte
+      hablarYLuegoEscuchar(data.mensaje);
     }catch(err){
-      quitarEscribiendo();
-      addBubble('Estoy aquí contigo. (No pude conectar con el servidor en este momento.)', 'agente');
       console.error(err);
+      setEstadoVoz('idle', 'Estoy aquí', 'No pude conectar ahora. Toca el micrófono para reintentar.');
     }
   }
 
-  function abrirAgenteVacio(){
-    const a=document.getElementById('agente'), flow=document.getElementById('chatflow'), actions=document.getElementById('agent-actions');
-    flow.innerHTML=''; actions.innerHTML=''; a.classList.add('active');
+  // --- el corazón del manos libres: habla → escucha → responde → escucha ---
+  function hablarYLuegoEscuchar(texto){
+    setEstadoVoz('hablando', 'Hablando…', texto);
+    speak(texto, () => {
+      // cuando termina de hablar, abre el micrófono automáticamente
+      empezarEscucha();
+    });
   }
 
-  function addBubble(txt,de){
-    const b=document.createElement('div'); b.className='bubble fade-up'+(de==='me'?' me':''); b.textContent=txt;
-    document.getElementById('chatflow').appendChild(b); document.getElementById('chatflow').scrollTop=9999;
-  }
-
-  let typingEl=null;
-  function mostrarEscribiendo(){
-    quitarEscribiendo();
-    typingEl=document.createElement('div'); typingEl.className='bubble'; typingEl.textContent='…';
-    document.getElementById('chatflow').appendChild(typingEl);
-    document.getElementById('chatflow').scrollTop=9999;
-  }
-  function quitarEscribiendo(){ if(typingEl){ typingEl.remove(); typingEl=null; } }
-
-  // Campo de texto + enviar, para conversar de verdad con el agente
-  function mostrarInputConversacion(){
-    const actions=document.getElementById('agent-actions'); actions.innerHTML='';
-    const wrap=document.createElement('div'); wrap.style.cssText='display:flex;gap:8px;width:100%';
-    const input=document.createElement('input');
-    input.type='text'; input.placeholder='Cuéntame cómo te sientes…';
-    input.style.cssText='flex:1;height:48px;border:1.5px solid var(--border);border-radius:999px;padding:0 18px;font-family:inherit;font-size:15px;outline:none';
-    input.onkeydown=(e)=>{ if(e.key==='Enter') enviarTurno(input.value, input); };
-    const send=document.createElement('button');
-    send.className='btn btn-primary'; send.style.cssText='width:52px;height:48px;flex:0 0 52px;padding:0';
-    send.innerHTML='➤';
-    send.onclick=()=>enviarTurno(input.value, input);
-    wrap.appendChild(input); wrap.appendChild(send);
-    actions.appendChild(wrap);
-
-    const close=document.createElement('button'); close.className='btn btn-ghost'; close.style.marginTop='8px';
-    close.textContent='Respirar contigo ahora';
-    close.onclick=()=>{ cerrarAgente(); openAbrazo('manual'); };
-    actions.appendChild(close);
-    input.focus();
-  }
-
-  async function enviarTurno(texto, input){
-    texto = (texto||'').trim();
-    if(!texto) return;
-    input.value='';
-    addBubble(texto, 'me');
-    historialConversacion.push({ rol:'usuario', texto });
-    mostrarEscribiendo();
+  async function procesarLoQueDijiste(textoUsuario){
+    if(!textoUsuario || !textoUsuario.trim()){ empezarEscucha(); return; }
+    setEstadoVoz('pensando', 'Pensando…', textoUsuario);
+    historialConversacion.push({ rol:'usuario', texto:textoUsuario });
     try{
-      const data = await apiResponder(texto, historialConversacion);
-      quitarEscribiendo();
-      addBubble(data.mensaje, 'agente');
-      speak(data.mensaje);
+      const data = await apiResponder(textoUsuario, historialConversacion);
       historialConversacion.push({ rol:'agente', texto:data.mensaje });
+      hablarYLuegoEscuchar(data.mensaje);
     }catch(err){
-      quitarEscribiendo();
-      addBubble('Sigo aquí contigo. (Hubo un problema de conexión.)', 'agente');
       console.error(err);
+      hablarYLuegoEscuchar('Sigo aquí contigo. ¿Puedes repetirme eso?');
     }
+  }
+
+  // ====== RECONOCIMIENTO DE VOZ (te escucha) ======
+  function soportaReconocimiento(){
+    return 'webkitSpeechRecognition' in window || 'SpeechRecognition' in window;
+  }
+
+  function empezarEscucha(){
+    if(!soportaReconocimiento()){
+      // Sin reconocimiento (ej. Firefox): caer a botones de respuesta
+      setEstadoVoz('idle', 'Te escucho', 'Tu navegador no permite hablar; usa los botones.');
+      mostrarBotonesRespaldo();
+      return;
+    }
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    reconocimiento = new SR();
+    reconocimiento.lang = 'es-ES';
+    reconocimiento.interimResults = true;
+    reconocimiento.continuous = false;
+    reconocimiento.maxAlternatives = 1;
+
+    let textoFinal = '';
+    setEstadoVoz('escuchando', 'Escuchando…', 'Habla cuando quieras…');
+
+    reconocimiento.onresult = (e) => {
+      let interim = '';
+      for(let i = e.resultIndex; i < e.results.length; i++){
+        const t = e.results[i][0].transcript;
+        if(e.results[i].isFinal) textoFinal += t;
+        else interim += t;
+      }
+      document.getElementById('voz-subtitulo').textContent = (textoFinal || interim) || 'Escuchando…';
+    };
+    reconocimiento.onerror = (e) => {
+      console.warn('Reconocimiento:', e.error);
+      if(e.error === 'not-allowed' || e.error === 'service-not-allowed'){
+        setEstadoVoz('idle', 'Permiso de micrófono', 'Activa el micrófono en tu navegador y toca para hablar.');
+      } else {
+        setEstadoVoz('idle', 'Estoy aquí', 'No te escuché bien. Toca para intentar de nuevo.');
+      }
+    };
+    reconocimiento.onend = () => {
+      if(estadoVoz === 'escuchando'){
+        // terminó de escuchar: procesar lo dicho
+        procesarLoQueDijiste(textoFinal.trim());
+      }
+    };
+    try{ reconocimiento.start(); }
+    catch(err){ console.error(err); }
+  }
+
+  function pararEscucha(){
+    if(reconocimiento){ try{ reconocimiento.stop(); }catch(e){} }
+  }
+
+  // botón de micrófono: alterna escuchar / parar
+  function toggleEscucha(){
+    if(estadoVoz === 'escuchando'){
+      pararEscucha();
+    } else if(estadoVoz === 'hablando'){
+      // interrumpir al agente y escuchar
+      if(window.speechSynthesis) window.speechSynthesis.cancel();
+      empezarEscucha();
+    } else {
+      empezarEscucha();
+    }
+  }
+
+  // ====== ESTADO VISUAL ======
+  function setEstadoVoz(estado, titulo, subtitulo){
+    estadoVoz = estado;
+    document.getElementById('voz-estado').textContent = titulo;
+    if(subtitulo !== undefined) document.getElementById('voz-subtitulo').textContent = subtitulo;
+    const orb = document.getElementById('orb');
+    const mic = document.getElementById('micBtn');
+    const hint = document.getElementById('voz-hint');
+    const pill = document.getElementById('voz-estado-pill');
+    orb.classList.toggle('speaking', estado === 'hablando');
+    mic.classList.toggle('listening', estado === 'escuchando');
+    mic.classList.toggle('disabled', estado === 'conectando' || estado === 'pensando');
+    if(estado === 'escuchando') hint.textContent = 'Toca para terminar de hablar';
+    else if(estado === 'hablando') hint.textContent = 'Te escucho cuando termine';
+    else if(estado === 'pensando') hint.textContent = 'Un momento…';
+    else if(estado === 'conectando') hint.textContent = 'Conectando…';
+    else hint.textContent = 'Toca para hablar';
+    if(pill) pill.textContent = (estado==='hablando'?'A tu lado · hablando':estado==='escuchando'?'A tu lado · escuchando':'Acompañamiento por voz');
+  }
+
+  // respaldo si el navegador no deja hablar: botones rápidos
+  function mostrarBotonesRespaldo(){
+    const opts = ['Estoy muy saturada', 'Necesito calma', 'Solo quería un abrazo'];
+    // reutilizamos el subtítulo como contenedor simple
+    const cont = document.getElementById('agente');
+    let box = document.getElementById('respaldo-box');
+    if(box) box.remove();
+    box = document.createElement('div');
+    box.id = 'respaldo-box';
+    box.style.cssText = 'display:flex;flex-direction:column;gap:8px;width:100%;max-width:300px;margin-top:14px';
+    opts.forEach(t => {
+      const b = document.createElement('button');
+      b.className = 'btn btn-secondary'; b.textContent = t;
+      b.onclick = () => { box.remove(); procesarLoQueDijiste(t); };
+      box.appendChild(b);
+    });
+    document.getElementById('micBtn').after(box);
   }
 
   function cerrarAgente(){
     document.getElementById('agente').classList.remove('active');
     if(window.speechSynthesis) window.speechSynthesis.cancel();
+    pararEscucha();
+    estadoVoz = 'idle';
+    const box = document.getElementById('respaldo-box'); if(box) box.remove();
+    toast('Aquí estaré cuando me necesites 🤍');
   }
 
-  function speak(text){
-    if(!('speechSynthesis' in window)) return;
-    const orb=document.getElementById('orb'); const u=new SpeechSynthesisUtterance(text);
-    u.lang='es-ES'; u.rate=.92; u.pitch=1.02;
-    const v=window.speechSynthesis.getVoices().find(x=>x.lang.startsWith('es')); if(v)u.voice=v;
-    u.onstart=()=>orb.classList.add('speaking'); u.onend=()=>orb.classList.remove('speaking');
-    window.speechSynthesis.cancel(); window.speechSynthesis.speak(u);
+  // ====== VOZ DE SALIDA (navegador, mejorada) ======
+  function elegirMejorVoz(){
+    const voces = window.speechSynthesis.getVoices();
+    if(!voces.length) return null;
+    // Preferimos voces españolas femeninas y naturales conocidas, en orden.
+    const preferidas = [
+      'Google español', 'Google español de Estados Unidos',
+      'Microsoft Sabina', 'Microsoft Helena', 'Microsoft Laura',
+      'Mónica', 'Monica', 'Paulina', 'Esperanza',
+    ];
+    for(const nombre of preferidas){
+      const v = voces.find(x => x.name.includes(nombre));
+      if(v) return v;
+    }
+    // si no, cualquier voz es-ES / es-MX / es-US
+    return voces.find(x => /es[-_](ES|MX|US|419)/i.test(x.lang)) ||
+           voces.find(x => x.lang.startsWith('es')) || null;
   }
-  if('speechSynthesis' in window){ window.speechSynthesis.onvoiceschanged=()=>{}; }
+
+  function speak(text, alTerminar){
+    if(!('speechSynthesis' in window)){ if(alTerminar) alTerminar(); return; }
+    window.speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = 'es-ES';
+    u.rate = 0.88;    // más pausado = más cálido
+    u.pitch = 1.05;   // ligeramente más suave
+    u.volume = 1;
+    if(!vozMejor) vozMejor = elegirMejorVoz();
+    if(vozMejor) u.voice = vozMejor;
+    u.onend = () => { if(alTerminar) alTerminar(); };
+    u.onerror = () => { if(alTerminar) alTerminar(); };
+    window.speechSynthesis.speak(u);
+  }
+  // cargar voces (asíncrono en algunos navegadores)
+  if('speechSynthesis' in window){
+    window.speechSynthesis.onvoiceschanged = () => { vozMejor = elegirMejorVoz(); };
+    vozMejor = elegirMejorVoz();
+  }
+
   const pasos=[
     {n:1,t:'Coloca la manilla',d:'La llevas cómodamente durante tu día. Suave, ligera, casi invisible.'},
     {n:2,t:'Te monitorea continuamente',d:'Sensores que captan tu ritmo, variabilidad cardíaca y actividad.'},
